@@ -4,6 +4,7 @@ Browser mic (+camera) -> /ws (PCM16 @ 16kHz) -> Gemini Live transcription -> liv
 -> transcript + timed captions saved to Postgres; the recorded video is uploaded next to it.
 """
 import asyncio
+import gc
 import hashlib
 import io
 import json
@@ -325,17 +326,26 @@ def voice_catalog() -> dict[str, str]:
     return best | PREFERRED
 
 
-@lru_cache(maxsize=2)  # ~100MB RAM per voice; two fit the 512MB free tier
+current_voice: dict = {"name": None, "voice": None}
+
+
 def load_voice(name: str):
+    """One voice in RAM at a time, and the old one is freed *before* the next loads:
+    two loaded voices push Render's free 512MB instance out of memory."""
+    if current_voice["name"] == name:
+        return current_voice["voice"]
     from piper import PiperVoice  # lazy: STT/CRUD still work if Piper is broken
     from piper.download_voices import download_voice
 
+    current_voice.update(name=None, voice=None)
+    gc.collect()
     path = VOICE_DIR / f"{name}.onnx"
     with voice_lock:
         if not path.exists():
             download_voice(name, VOICE_DIR)  # first use of a language: ~60MB download
     kwargs = {"espeak_data_dir": os.environ["ESPEAK_DATA_DIR"]} if os.getenv("ESPEAK_DATA_DIR") else {}
-    return PiperVoice.load(path, **kwargs)
+    current_voice.update(name=name, voice=PiperVoice.load(path, **kwargs))
+    return current_voice["voice"]
 
 
 def synthesize(text: str) -> tuple[bytes, list[str]]:
