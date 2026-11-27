@@ -4,6 +4,7 @@ Browser mic (+camera) -> /ws (PCM16 @ 16kHz) -> Gemini Live transcription -> liv
 -> transcript + timed captions saved to Postgres; the recorded video is uploaded next to it.
 """
 import asyncio
+import hashlib
 import io
 import json
 import logging
@@ -17,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.request import urlopen
 
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.staticfiles import StaticFiles
 from google import genai
 from google.genai import types
@@ -131,6 +132,18 @@ class Video(Base):
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
+class Speech(Base):
+    """Cached TTS audio: CPU synthesis takes ~30s on Render's free 0.1 CPU, so do it once per text."""
+
+    __tablename__ = "speech"
+    transcription_id: Mapped[int] = mapped_column(
+        ForeignKey("transcriptions.id", ondelete="CASCADE"), primary_key=True
+    )
+    text_hash: Mapped[str] = mapped_column(String(64))  # stale after an edit -> regenerate
+    skipped: Mapped[str] = mapped_column(String(200), default="")
+    wav: Mapped[bytes] = mapped_column(LargeBinary)
+
+
 Base.metadata.create_all(engine)  # ponytail: no migrations; add Alembic when the schema changes
 
 
@@ -180,8 +193,10 @@ def list_transcriptions(q: str = "", limit: int = 50, offset: int = 0):
 
 
 @app.post("/api/transcriptions", response_model=TranscriptionOut, status_code=201)
-def create_transcription(data: TranscriptionIn):
-    return create_row(data)
+def create_transcription(data: TranscriptionIn, background: BackgroundTasks):
+    item = create_row(data)
+    background.add_task(warm_speech, item["id"])
+    return item
 
 
 def get_or_404(db: Session, item_id: int) -> Transcription:
@@ -198,11 +213,12 @@ def get_transcription(item_id: int):
 
 
 @app.put("/api/transcriptions/{item_id}", response_model=TranscriptionOut)
-def update_transcription(item_id: int, data: TranscriptionIn):
+def update_transcription(item_id: int, data: TranscriptionIn, background: BackgroundTasks):
     text = data.text.strip()
     with Session(engine) as db:
         row = get_or_404(db, item_id)
         if text != row.text:
+            background.add_task(warm_speech, item_id)
             row.languages = languages_of(text)
             if row.segments:  # keep captions in sync: spread the edited text over the original span
                 row.segments = [{"start": row.segments[0]["start"], "end": row.segments[-1]["end"], "text": text}]
@@ -217,7 +233,8 @@ def update_transcription(item_id: int, data: TranscriptionIn):
 def delete_transcription(item_id: int):
     with Session(engine) as db:
         row = get_or_404(db, item_id)
-        db.execute(delete(Video).where(Video.transcription_id == item_id))  # explicit: SQLite ignores FKs
+        for table in (Video, Speech):  # explicit: SQLite ignores FK cascades
+            db.execute(delete(table).where(table.transcription_id == item_id))
         db.delete(row)
         db.commit()
 
@@ -352,12 +369,40 @@ def synthesize(text: str) -> tuple[bytes, list[str]]:
     return (buf.getvalue() if pcm else b""), sorted(skipped)
 
 
+tts_lock = threading.Lock()  # one synthesis at a time: there is one slow CPU, and waiters then hit the cache
+
+
+def speech_for(item_id: int) -> tuple[bytes, list[str]]:
+    """TTS audio for an item, synthesized once per text and cached in Postgres."""
+    with tts_lock:
+        with Session(engine) as db:
+            text = get_or_404(db, item_id).text[:TTS_MAX_CHARS]
+            text_hash = hashlib.sha256(text.encode()).hexdigest()
+            cached = db.get(Speech, item_id)
+            if cached and cached.text_hash == text_hash:
+                return cached.wav, [s for s in cached.skipped.split(",") if s]
+        audio, skipped = synthesize(text)
+        if audio:
+            with Session(engine) as db:
+                db.merge(Speech(transcription_id=item_id, text_hash=text_hash, skipped=",".join(skipped), wav=audio))
+                db.commit()
+        return audio, skipped
+
+
+def warm_speech(item_id: int):
+    """Pre-generate TTS right after a save, so Listen is usually instant."""
+    try:
+        speech_for(item_id)
+    except Exception:
+        log.exception("Background TTS for %s failed", item_id)
+
+
 @app.get("/api/transcriptions/{item_id}/speech")
 def speak_transcription(item_id: int):
-    with Session(engine) as db:
-        text = get_or_404(db, item_id).text[:TTS_MAX_CHARS]
     try:
-        audio, skipped = synthesize(text)
+        audio, skipped = speech_for(item_id)
+    except HTTPException:
+        raise
     except Exception:
         log.exception("TTS failed")
         audio, skipped = b"", []
@@ -472,6 +517,7 @@ async def live_transcribe(ws: WebSocket, langs: str = ""):
         item = await asyncio.to_thread(
             create_row, TranscriptionIn(text=text), round(state["bytes"] / BYTES_PER_SEC, 1), segments
         )
+        asyncio.get_running_loop().run_in_executor(None, warm_speech, item["id"])  # fire and forget
     if not disconnected:
         await safe_send(ws, {"type": "saved", "item": item})
         try:

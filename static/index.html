@@ -393,6 +393,7 @@ const api = async (path, opts = {}) => {
   return res.status === 204 ? null : res.json();
 };
 const toast = (msg) => { const t = $("toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 3200); };
+toast.hide = () => { clearTimeout($("toast")._h); $("toast").classList.remove("show"); };
 const copy = (text) => navigator.clipboard.writeText(text).then(() => toast("Copied to clipboard"), () => toast("Copy failed"));
 const langName = (() => { const d = new Intl.DisplayNames(["en"], { type: "language" }); return (c) => { try { return d.of(c); } catch { return c; } }; })();
 const pref = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
@@ -664,8 +665,10 @@ let audio;
 async function speak(item, btn) {
   audio?.pause(); speechSynthesis.cancel();
   btn.disabled = true; btn.classList.add("busy");
+  const slow = setTimeout(() => toast("Preparing audio… the first play of a new note takes a little while"), 1500);
   try {
     const res = await fetch(`/api/transcriptions/${item.id}/speech`);
+    clearTimeout(slow); toast.hide?.();
     const skipped = (res.headers.get("X-Skipped-Languages") || "").split(",").filter(Boolean);
     if (!res.ok) throw new Error("no voice");
     if (skipped.length) toast(`No open-source voice for ${skipped.map(langName).join(", ")}; those parts are skipped`);
@@ -675,7 +678,7 @@ async function speak(item, btn) {
     const u = new SpeechSynthesisUtterance(item.text);
     u.lang = item.languages[0] || "en";
     speechSynthesis.speak(u);
-  } finally { btn.disabled = false; btn.classList.remove("busy"); }
+  } finally { clearTimeout(slow); btn.disabled = false; btn.classList.remove("busy"); }
 }
 
 $("list").onclick = async (e) => {

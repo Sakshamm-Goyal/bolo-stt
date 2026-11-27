@@ -4,9 +4,24 @@ os.environ["DATABASE_URL"] = "sqlite:///" + tempfile.mktemp(suffix=".db")
 os.environ.setdefault("GEMINI_API_KEY", "test")
 
 from fastapi.testclient import TestClient
+import main
 from main import app, auto_title, create_row, fix_spacing, languages_of, to_vtt, TranscriptionIn
 
+synth_calls = []
+main.synthesize = lambda text: (synth_calls.append(text), (b"RIFF" + text.encode(), ["ta"]))[1]  # no Piper/network in tests
 c = TestClient(app)
+
+
+def test_speech_is_cached_per_text():
+    item = c.post("/api/transcriptions", json={"text": "Hello there."}).json()  # background pre-generation
+    assert synth_calls[-1] == "Hello there."
+    n = len(synth_calls)
+    r = c.get(f"/api/transcriptions/{item['id']}/speech")
+    assert r.content == b"RIFFHello there." and r.headers["x-skipped-languages"] == "ta"
+    assert len(synth_calls) == n  # served from cache
+    c.put(f"/api/transcriptions/{item['id']}", json={"text": "Changed."})
+    assert c.get(f"/api/transcriptions/{item['id']}/speech").content == b"RIFFChanged."
+    assert c.delete(f"/api/transcriptions/{item['id']}").status_code == 204
 
 
 def test_crud():
