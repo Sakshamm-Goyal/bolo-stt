@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: bolo-stt
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python -m piper.download_voices --data-dir voices hi_IN-priyamvada-medium en_US-lessac-medium
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
