@@ -1,0 +1,8 @@
+.env
+.venv
+voices
+__pycache__
+.pytest_cache
+.git
+*.db
+bolo-demo.mp4

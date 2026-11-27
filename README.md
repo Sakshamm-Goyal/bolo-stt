@@ -1,3 +1,14 @@
+---
+title: Bolo
+emoji: 🎙️
+colorFrom: red
+colorTo: yellow
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: Real-time multilingual speech to text, video & captions
+---
+
 # Bolo: real-time multilingual speech to text (audio or video)
 
 Speak in any language, or switch between languages mid-sentence (Hindi + English, Tamil, Spanish, Japanese…). The words show up on screen as you talk. You can also turn on the camera: the video is recorded with live subtitles and later plays back with synced captions. Every recording is saved to PostgreSQL. The history dashboard supports create, read, update, delete and search, and can read any transcript aloud using open-source voices.
