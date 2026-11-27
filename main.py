@@ -382,6 +382,25 @@ def synthesize(text: str) -> tuple[bytes, list[str]]:
 tts_lock = threading.Lock()  # one synthesis at a time: there is one slow CPU, and waiters then hit the cache
 
 
+def piper_fits() -> bool:
+    """Piper peaks at ~450MB on Linux; under a 1GB container limit (Render free = 512MB) it gets
+    the whole app OOM-killed, so there the browser's own voice is used instead.
+    PIPER_TTS=on|off overrides the check."""
+    if os.getenv("PIPER_TTS") in ("on", "off"):
+        return os.getenv("PIPER_TTS") == "on"
+    for limit_file in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+        try:
+            limit = Path(limit_file).read_text().strip()
+        except OSError:
+            continue
+        return limit == "max" or int(limit) >= 1_000_000_000
+    return True  # no container limit visible (macOS, bare metal)
+
+
+PIPER_ENABLED = piper_fits()
+log.warning("Piper TTS %s", "enabled" if PIPER_ENABLED else "disabled (low memory): browser voice fallback")
+
+
 def speech_for(item_id: int) -> tuple[bytes, list[str]]:
     """TTS audio for an item, synthesized once per text and cached in Postgres."""
     with tts_lock:
@@ -401,6 +420,8 @@ def speech_for(item_id: int) -> tuple[bytes, list[str]]:
 
 def warm_speech(item_id: int):
     """Pre-generate TTS right after a save, so Listen is usually instant."""
+    if not PIPER_ENABLED:
+        return
     try:
         speech_for(item_id)
     except Exception:
@@ -409,6 +430,8 @@ def warm_speech(item_id: int):
 
 @app.get("/api/transcriptions/{item_id}/speech")
 def speak_transcription(item_id: int):
+    if not PIPER_ENABLED:
+        raise HTTPException(503, "Server TTS disabled on this instance", headers={"X-Skipped-Languages": ""})
     try:
         audio, skipped = speech_for(item_id)
     except HTTPException:
