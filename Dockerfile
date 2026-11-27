@@ -1,7 +1,7 @@
-# Hugging Face Spaces (Docker SDK). Also runs anywhere Docker does: docker run -p 7860:7860 --env-file .env bolo-stt
+# Container image for any Docker host: docker run -p 7860:7860 --env-file .env bolo-stt
 FROM python:3.12-slim
 
-# Spaces run containers as uid 1000
+# Non-root user (uid 1000)
 RUN useradd -m -u 1000 user
 USER user
 ENV HOME=/home/user PATH=/home/user/.local/bin:$PATH PYTHONUNBUFFERED=1 PORT=7860

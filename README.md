@@ -1,19 +1,8 @@
----
-title: Bolo
-emoji: 🎙️
-colorFrom: red
-colorTo: yellow
-sdk: docker
-app_port: 7860
-pinned: false
-short_description: Real-time multilingual speech to text, video & captions
----
-
 # Bolo: real-time multilingual speech to text (audio or video)
 
 Speak in any language, or switch between languages mid-sentence (Hindi + English, Tamil, Spanish, Japanese…). The words show up on screen as you talk. You can also turn on the camera: the video is recorded with live subtitles and later plays back with synced captions. Every recording is saved to PostgreSQL. The history dashboard supports create, read, update, delete and search, and can read any transcript aloud using open-source voices.
 
-**Live demo:** _<add Render URL>_ · **Demo video:** [`bolo-demo.mp4`](bolo-demo.mp4) (72s, recorded automatically in Chrome with a fake camera and microphone)
+**Live demo:** https://bolo-stt.onrender.com (free tier: the first visit after idle can take ~50s to wake) · **Demo video:** [`bolo-demo.mp4`](bolo-demo.mp4) (72s, recorded automatically in Chrome with a fake camera and microphone)
 
 ## How it works
 
@@ -35,7 +24,7 @@ flowchart LR
 5. **Languages:** `langdetect` tags each sentence. The tags appear as language badges in the history list and are used to choose text-to-speech voices.
 6. **Listen back:** [Piper](https://github.com/OHF-Voice/piper1-gpl), an open-source neural TTS model that runs on CPU. **Each sentence is read by a voice for its own language.** Hindi and English voices are pre-downloaded. Other languages download once from Piper's official voice index, which covers about 50 languages. Languages without a Piper voice (e.g. Tamil) are skipped and you're told which ones. If the server can't produce any audio, the browser's `speechSynthesis` reads the text instead. Synthesized audio is cached in Postgres and pre-generated in the background right after each save, so Listen is usually instant. It is regenerated only when the text changes.
 
-  **Memory:** Piper peaks at about 450MB, and Render's free instance has 512MB, so loading a second voice got the whole app killed (verified in testing). At startup the app reads the container's memory limit. Below 1GB, server TTS is turned off and the browser's `speechSynthesis` reads the text instead. With 1GB or more (locally, or a larger host such as Hugging Face Spaces), Piper runs. You can force it either way with `PIPER_TTS=on|off`.
+  **Memory:** Piper peaks at about 450MB, and Render's free instance has 512MB, so loading a second voice got the whole app killed (verified in testing). At startup the app reads the container's memory limit. Below 1GB, server TTS is turned off and the browser's `speechSynthesis` reads the text instead. With 1GB or more (locally, or any bigger container host via the included `Dockerfile`), Piper runs. You can force it either way with `PIPER_TTS=on|off`.
 
 The Gemini API key stays on the server and never reaches the browser.
 
@@ -85,7 +74,9 @@ Tests (they use SQLite, so no Postgres is needed): `pip install pytest httpx && 
 2. On Render, choose **New → Blueprint**, pick this repo, and it reads `render.yaml`.
 3. Fill in `GEMINI_API_KEY` and `DATABASE_URL` when Render asks for them.
 
-The free tier sleeps when idle, so the first request after a while takes about 30 seconds.
+The free tier sleeps when idle, so the first request after a while takes about 30–50 seconds.
+
+**Docker (any host with ≥1GB RAM, where Piper TTS runs):** `docker build -t bolo-stt . && docker run -p 7860:7860 --env-file .env bolo-stt`
 
 ## Notes and limits
 
